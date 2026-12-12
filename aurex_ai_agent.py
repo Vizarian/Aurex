@@ -8,7 +8,11 @@ import os
 import sys
 import urllib.error
 import urllib.request
-from aurex_http_diagnostics import decode_json_response, status_class
+from aurex_http_diagnostics import (
+    decode_json_response,
+    extract_choice_content,
+    status_class,
+)
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -128,9 +132,7 @@ def run():
                      {"role": "user", "content": prompt}],
         "temperature": 0.2, "max_tokens": 1200,
     })
-    answer = result["choices"][0]["message"]["content"]
-    if not isinstance(answer, str) or not answer.strip():
-        raise RuntimeError("Model returned no text")
+    answer = extract_choice_content(result)
     comment = "### Aurex autonomous analysis\n\n" + answer[:12000] + (
         "\n\n---\n_Automated analysis, not a verified code change._"
     )

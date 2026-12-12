@@ -13,12 +13,16 @@ stage and status. The line layout keeps PR #24's pinned
 No network access. Tokens below are synthetic and asserted absent from output.
 """
 import io
+import json
+import os
+import tempfile
 import unittest
 import urllib.error
+from pathlib import Path
 from unittest.mock import patch
 
 from aurex_ai_agent import request_json
-from aurex_http_diagnostics import decode_json_response, status_class
+from aurex_http_diagnostics import decode_json_response, extract_choice_content, status_class
 
 BODY_MARKER = 'SENSITIVE_RESPONSE_BODY_DO_NOT_LOG'
 TOKEN = 'ghs_FAKE_TOKEN_DO_NOT_LOG_0123456789'
@@ -213,6 +217,119 @@ class TransportReceiptLawTests(unittest.TestCase):
         self.assertIn('type=OSError', message)
         self.assertIn('AUREX_TRANSPORT_FAILURE', message)
         self.assertNotIn('connection reset', message)
+
+
+class ExtractionReceiptLawTests(unittest.TestCase):
+    """A 200 body that is not a usable answer still dies with one receipt.
+
+    The last gap before this class: decode_json_response returned parsed JSON
+    and the byte count died there, so a well-formed but shapeless body raised a
+    bare KeyError/IndexError from the agent with no receipt at all.
+    """
+
+    BODY = b'{"error": {"code": "rate_limited", "message": "' + BODY_MARKER.encode() + b'"}}'
+
+    def _decode(self, raw=BODY, ctype='application/json; charset=utf-8'):
+        return decode_json_response(raw, 200, ctype, 'model')
+
+    def test_missing_choices_names_all_five_fields(self):
+        body = self._decode()
+        with self.assertRaises(RuntimeError) as raised:
+            extract_choice_content(body)
+        message = str(raised.exception)
+        for field in ('stage=model', 'status=200', 'status_class=2xx',
+                      'content_type=application/json',
+                      'bytes=' + str(len(self.BODY)), 'type=KeyError'):
+            self.assertIn(field, message)
+        self.assertIn('AUREX_EXTRACTION_FAILURE', message)
+
+    def test_empty_choices_is_an_index_failure_not_a_silent_success(self):
+        raw = b'{"choices": []}'
+        body = self._decode(raw)
+        with self.assertRaises(RuntimeError) as raised:
+            extract_choice_content(body)
+        message = str(raised.exception)
+        self.assertIn('type=IndexError', message)
+        self.assertIn('bytes=' + str(len(raw)), message)
+        self.assertIn('AUREX_EXTRACTION_FAILURE', message)
+
+    def test_shape_failures_are_redacted_categories(self):
+        cases = [
+            (b'{"choices": "nope"}', 'TypeError'),
+            (b'{"choices": [{"message": "not-a-dict"}]}', 'TypeError'),
+            (b'{"choices": [{"message": {"content": null}}]}',
+             'NonTextContent'),
+            (b'{"choices": [{"message": {"content": "   "}}]}',
+             'EmptyContent'),
+        ]
+        for raw, category in cases:
+            with self.subTest(category=category):
+                with self.assertRaises(RuntimeError) as raised:
+                    extract_choice_content(self._decode(raw))
+                message = str(raised.exception)
+                self.assertIn('type=' + category, message)
+                self.assertIn('status_class=2xx', message)
+                self.assertIn('bytes=' + str(len(raw)), message)
+                self.assertNotIn(BODY_MARKER, message)
+
+    def test_request_keeps_the_receipt_attached_to_the_body(self):
+        payload = b'{"object": "list", "choices": []}'
+        with patch('urllib.request.urlopen',
+                   return_value=_StubResponse(200, payload,
+                                              'application/json; charset=utf-8')):
+            result = request_json(MODELS_URL, TOKEN, payload={'x': 1})
+        self.assertEqual(result.receipt['status'], 200)
+        self.assertEqual(result.receipt['status_class'], '2xx')
+        self.assertEqual(result.receipt['content_type'], 'application/json')
+        self.assertEqual(result.receipt['bytes'], len(payload))
+        with self.assertRaises(RuntimeError) as raised:
+            extract_choice_content(result)
+        self.assertIn('bytes=' + str(len(payload)), str(raised.exception))
+
+    def test_unreceipted_plain_dict_still_names_a_field_for_every_slot(self):
+        """Callers that inject a plain dict get honest none/0, never a blank."""
+        with self.assertRaises(RuntimeError) as raised:
+            extract_choice_content({'error': 'shape'})
+        message = str(raised.exception)
+        for field in ('stage=model', 'status=none', 'status_class=unknown',
+                      'content_type=none', 'bytes=0', 'type=KeyError'):
+            self.assertIn(field, message)
+
+    def test_agent_does_not_post_a_comment_on_a_shapeless_200(self):
+        import aurex_ai_agent as agent
+        calls = []
+        shapeless = decode_json_response(self.BODY, 200, 'application/json',
+                                         'model')
+
+        def fake_request(url, token, payload=None):
+            calls.append(url)
+            if url == agent.MODELS:
+                return shapeless
+            if "/contents/" in url:
+                return {"content": ""}
+            if url.endswith("/comments"):
+                return {"id": 99}
+            return {"number": 6, "title": "t", "body": "b"}
+
+        event = json.dumps({"action": "opened",
+                            "issue": {"number": 6, "title": "t", "body": "b"}})
+        with tempfile.TemporaryDirectory() as directory:
+            event_file = Path(directory) / "event.json"
+            event_file.write_text(event)
+            env = {"GITHUB_TOKEN": "fake-token",
+                   "GITHUB_REPOSITORY": "example/Aurex",
+                   "GITHUB_EVENT_PATH": str(event_file)}
+            with patch.dict(os.environ, env), \
+                    patch.object(agent, "request_json", side_effect=fake_request), \
+                    patch.object(agent, "STATE",
+                                 Path(directory) / "receipt.json"):
+                with self.assertRaises(RuntimeError) as raised:
+                    agent.run()
+        message = str(raised.exception)
+        self.assertIn('AUREX_EXTRACTION_FAILURE', message)
+        self.assertIn('bytes=' + str(len(self.BODY)), message)
+        self.assertFalse(any(url.endswith('/comments') for url in calls))
+        self.assertNotIn(BODY_MARKER, message)
 
 
 if __name__ == '__main__':
