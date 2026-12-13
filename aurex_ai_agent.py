@@ -82,6 +82,25 @@ def request_json(url, token, payload=None):
             f"bytes=0 type={type(exc).__name__}"
         ) from None
 
+def failure_receipt(exc):
+    """One dispatch, one receipt, including at stages the model call never reached.
+
+    A receipt built in request_json from safe fields starts with AUREX_ and is
+    passed through unchanged. Anything else is reported by category only: an
+    arbitrary exception's text can carry a URL, a host, a body fragment or a
+    token, so it is replaced by the five law fields, with the values that
+    honestly do not exist at this boundary named none/0, and the exception type
+    as the redacted category.
+    """
+    try:
+        message = str(exc)
+    except Exception:
+        message = ''
+    if message.startswith('AUREX_'):
+        return 'AUREX_AI_FAILED type=' + type(exc).__name__ + ' detail=' + message
+    return ('AUREX_AI_FAILED stage=agent status=none status_class=unknown '
+            'content_type=none bytes=0 type=' + type(exc).__name__)
+
 def issue_number(event):
     if event.get("action") not in ("opened", "reopened", "labeled"):
         return None
@@ -95,7 +114,9 @@ def run():
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     event_path = os.environ.get("GITHUB_EVENT_PATH", "")
     if not token or "/" not in repo:
-        raise RuntimeError("GITHUB_TOKEN and GITHUB_REPOSITORY are required")
+        raise RuntimeError(
+            "AUREX_CONFIG_MISSING stage=agent status=none status_class=unknown "
+            "content_type=none bytes=0 type=RuntimeError")
     event = json.loads(Path(event_path).read_text()) if event_path else {}
     number = issue_number(event)
     if not number:
@@ -140,7 +161,9 @@ def run():
                           token, {"body": comment})
     comment_id = posted.get("id")
     if not isinstance(comment_id, int) or comment_id <= 0:
-        raise RuntimeError("Comment POST returned no valid comment ID")
+        raise RuntimeError(
+            "AUREX_COMMENT_ID_INVALID stage=github status=none "
+            "status_class=unknown content_type=none bytes=0 type=RuntimeError")
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps({
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -149,9 +172,14 @@ def run():
     }, indent=2) + "\n")
     print("AUREX_AI_RESPONSE_POSTED issue=" + str(number) + " comment_id=" + str(comment_id))
 
-if __name__ == "__main__":
+def main():
+    """Run one dispatch; every death leaves exactly one receipt on stderr."""
     try:
         run()
     except (KeyError, ValueError, OSError, RuntimeError) as exc:
-        print("AUREX_AI_FAILED type=" + type(exc).__name__ + " detail=" + str(exc), file=sys.stderr)
-        raise SystemExit(1)
+        print(failure_receipt(exc), file=sys.stderr)
+        return 1
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())

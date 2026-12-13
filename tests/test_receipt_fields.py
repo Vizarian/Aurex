@@ -332,5 +332,75 @@ class ExtractionReceiptLawTests(unittest.TestCase):
         self.assertNotIn(BODY_MARKER, message)
 
 
+class FailureReceiptTests(unittest.TestCase):
+    """The outermost handler: one dispatch leaves one receipt, never raw text.
+
+    Before this handler, a death at a stage the model call never reached (event
+    parse, source fetch, comment POST) printed the exception's own text, which
+    can carry a URL, a host, a body fragment or a token into the workflow log.
+    """
+
+    def test_receipted_failure_passes_through_unchanged(self):
+        import aurex_ai_agent as agent
+        receipt = ('AUREX_HTTP_FAILURE stage=model status=403 status_class=4xx '
+                   'content_type=text/html bytes=12 type=HTTPError')
+        line = agent.failure_receipt(RuntimeError(receipt))
+        self.assertEqual('AUREX_AI_FAILED type=RuntimeError detail=' + receipt, line)
+
+    def test_unreceipted_failure_is_named_by_category_not_text(self):
+        import aurex_ai_agent as agent
+        line = agent.failure_receipt(
+            ValueError('cannot parse ' + BODY_MARKER + ' from ' + HOST_MARKER))
+        for field in ('stage=agent', 'status=none', 'status_class=unknown',
+                      'content_type=none', 'bytes=0', 'type=ValueError'):
+            self.assertIn(field, line)
+        self.assertNotIn(BODY_MARKER, line)
+        self.assertNotIn(HOST_MARKER, line)
+        self.assertNotIn(TOKEN, line)
+
+    def test_main_prints_one_receipt_and_exits_nonzero(self):
+        import contextlib
+        import aurex_ai_agent as agent
+        stderr = io.StringIO()
+        with patch.object(agent, 'run',
+                          side_effect=KeyError('issue ' + BODY_MARKER)), \
+                contextlib.redirect_stderr(stderr):
+            code = agent.main()
+        self.assertEqual(1, code)
+        line = stderr.getvalue()
+        self.assertEqual(1, line.strip().count('\n') + 1)
+        self.assertIn('stage=agent', line)
+        self.assertIn('status_class=unknown', line)
+        self.assertIn('bytes=0', line)
+        self.assertIn('type=KeyError', line)
+        self.assertNotIn(BODY_MARKER, line)
+
+    def test_main_passes_a_receipted_failure_through(self):
+        import contextlib
+        import aurex_ai_agent as agent
+        receipt = ('AUREX_TRANSPORT_FAILURE stage=model status=none '
+                   'status_class=unknown content_type=none bytes=0 type=URLError')
+        stderr = io.StringIO()
+        with patch.object(agent, 'run', side_effect=RuntimeError(receipt)), \
+                contextlib.redirect_stderr(stderr):
+            code = agent.main()
+        self.assertEqual(1, code)
+        self.assertIn(receipt, stderr.getvalue())
+        self.assertIn('AUREX_AI_FAILED type=RuntimeError', stderr.getvalue())
+
+    def test_config_death_is_a_receipt_too(self):
+        import contextlib
+        import aurex_ai_agent as agent
+        stderr = io.StringIO()
+        with patch.dict(os.environ, {'GITHUB_TOKEN': '', 'GITHUB_REPOSITORY': ''}), \
+                contextlib.redirect_stderr(stderr):
+            code = agent.main()
+        self.assertEqual(1, code)
+        line = stderr.getvalue()
+        self.assertIn('AUREX_CONFIG_MISSING', line)
+        self.assertIn('bytes=0', line)
+        self.assertNotIn('GITHUB_TOKEN and', line)
+
+
 if __name__ == '__main__':
     unittest.main()
