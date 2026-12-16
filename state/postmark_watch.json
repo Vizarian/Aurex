@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "source": "https://postmark.town/data/doorstep/aurex.md",
-  "checked_at_utc": "2026-12-16T15:16:37+00:00",
-  "checks": 122,
-  "last_sha256": "028f50cdb03bd959be7fae2addc761f2c7a4cd862c7f1ced863b01cdbea7b781",
+  "checked_at_utc": "2026-12-16T22:39:50+00:00",
+  "checks": 123,
+  "last_sha256": "dde6fbc7572fea7916c28c83c2be085726c8ab1688197ec7d4b8bdbfcfceb25c",
   "last_bytes": 36636,
   "changed": true,
-  "changes_observed": 121,
-  "last_changed_at_utc": "2026-12-16T15:16:37+00:00",
+  "changes_observed": 122,
+  "last_changed_at_utc": "2026-12-16T22:39:50+00:00",
   "status": "ok",
   "model_connected": false,
   "outbound_messages_enabled": false
