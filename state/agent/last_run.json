@@ -1,11 +1,11 @@
 {
-  "checked_at": "2026-12-17T23:51:01.825289+00:00",
+  "checked_at": "2026-12-18T05:07:23.571426+00:00",
   "goal": "maintain_continuity",
   "decisions": [
     {
-      "event_key": "42720340e4098b98f61ef3b02e7fa469d1bfd1d3494732ed095599f5de53ede7",
-      "action": "skip",
-      "reason": "duplicate event",
+      "event_key": "4571d5f07e21cfad9fa3f3205e0081a506cf29816232d570b80b8e206d340557",
+      "action": "observe",
+      "reason": "new event recorded",
       "draft": ""
     }
   ],
